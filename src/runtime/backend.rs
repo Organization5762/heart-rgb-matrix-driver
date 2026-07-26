@@ -14,6 +14,7 @@ const PI5_BACKEND_ENV_VAR: &str = "HEART_PI5_MATRIX_BACKEND";
 const PI5_BACKEND_AUTO: &str = "auto";
 const PI5_BACKEND_RP1_HUB75: &str = "rp1-hub75";
 const PI5_BACKEND_RP1_SRAM_RGB888: &str = "rp1-sram-rgb888";
+const PI5_BACKEND_SIMULATED: &str = "simulated";
 const RP1_HUB75_DEVICE_PATH: &str = "/dev/rp1-hub75";
 
 pub(crate) trait MatrixBackend: Send {
@@ -34,11 +35,15 @@ pub(crate) fn build_backend(
         Some(5) => build_pi5_backend(config),
         Some(4) => build_pi4_backend(config),
         Some(version) => Err(format!("Unsupported Pi model {version} for HUB75 runtime.")),
-        None => Ok((
-            Box::new(SimulatedBackend) as Box<dyn MatrixBackend>,
-            "simulated".to_string(),
-        )),
+        None => Ok(build_simulated_backend()),
     }
+}
+
+fn build_simulated_backend() -> (Box<dyn MatrixBackend>, String) {
+    (
+        Box::new(SimulatedBackend) as Box<dyn MatrixBackend>,
+        PI5_BACKEND_SIMULATED.to_string(),
+    )
 }
 
 #[derive(Debug)]
@@ -119,6 +124,7 @@ fn build_pi5_backend(
             }
         }
         PI5_BACKEND_RP1_HUB75 => build_pi5_rp1_hub75_backend(config),
+        PI5_BACKEND_SIMULATED => Ok(build_simulated_backend()),
         PI5_BACKEND_RP1_SRAM_RGB888 | "sram-rgb888" => {
             Ok((
                 Box::new(Rp1SramRgb888Backend::new(config)?) as Box<dyn MatrixBackend>,
@@ -126,7 +132,7 @@ fn build_pi5_backend(
             ))
         }
         other => Err(format!(
-            "Unsupported {PI5_BACKEND_ENV_VAR}={other:?}. Use {PI5_BACKEND_AUTO:?}, {PI5_BACKEND_RP1_HUB75:?}, or {PI5_BACKEND_RP1_SRAM_RGB888:?}."
+            "Unsupported {PI5_BACKEND_ENV_VAR}={other:?}. Use {PI5_BACKEND_AUTO:?}, {PI5_BACKEND_RP1_HUB75:?}, {PI5_BACKEND_RP1_SRAM_RGB888:?}, or {PI5_BACKEND_SIMULATED:?}."
         )),
     }
 }

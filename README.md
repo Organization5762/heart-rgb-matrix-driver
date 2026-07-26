@@ -65,7 +65,8 @@ compatibility. The most common settings are:
 - `HEART_RGB_MATRIX_BRIGHTNESS`: normalized output brightness from `0.0` to
   `1.0`.
 - `HEART_RGB_MATRIX_GAMMA`: numeric gamma or `cie1931`.
-- `HEART_PI5_MATRIX_BACKEND`: Pi 5 backend selection.
+- `HEART_PI5_MATRIX_BACKEND`: Pi 5 backend selection: `auto`,
+  `rp1-hub75`, `rp1-sram-rgb888`, or `simulated`.
 - `HEART_RP1_HUB75_WAIT_PRESENT_TIMEOUT_NS`: optional presentation wait.
 - `HEART_RP1_HUB75_LOG_STATS`: enable packer and presentation diagnostics.
 
