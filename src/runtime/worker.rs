@@ -601,11 +601,10 @@ fn encode_clkdiv(clkdiv: f32) -> (u16, u8) {
 }
 
 fn panel_pindir_mask(pinout: Pi5ScanPinout) -> u32 {
-    let mask = pinout
+    pinout
         .used_panel_gpios()
         .into_iter()
-        .fold(0_u32, |mask, gpio| mask | (1_u32 << u32::from(gpio)));
-    mask
+        .fold(0_u32, |mask, gpio| mask | (1_u32 << u32::from(gpio)))
 }
 
 fn aligned_buf_size(frame_bytes: usize, requested_buf_size: u32) -> Result<u32, String> {

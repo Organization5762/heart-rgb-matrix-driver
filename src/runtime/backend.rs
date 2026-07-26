@@ -114,7 +114,7 @@ fn build_pi5_backend(
                 build_pi5_rp1_hub75_backend(config)
             } else {
                 Err(format!(
-                    "{RP1_HUB75_DEVICE_PATH} is not present. Set {PI5_BACKEND_ENV_VAR}={PI5_BACKEND_RP1_SRAM_RGB888} to write Heart frames into the external RP1 SRAM RGB888 scanner buffer."
+                    "{RP1_HUB75_DEVICE_PATH} is not present. Set {PI5_BACKEND_ENV_VAR}={PI5_BACKEND_RP1_SRAM_RGB888} to write RGB frames into the external RP1 SRAM RGB888 scanner buffer."
                 ))
             }
         }

@@ -70,12 +70,6 @@ impl FrameBufferPool {
             self.recycled.push(frame);
         }
     }
-
-    #[cfg(test)]
-    #[allow(dead_code)]
-    pub(crate) fn available(&self) -> usize {
-        self.recycled.len()
-    }
 }
 
 fn copy_rgb888(destination: &mut [u8], source: &[u8], brightness: f32, gamma: MatrixGamma) {

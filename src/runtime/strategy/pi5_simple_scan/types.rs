@@ -241,7 +241,10 @@ impl PackedScanFrame {
         let terminal_blank_ticks = terminal_blank_ticks();
         if terminal_blank_ticks > 0 {
             let terminal_blank_word = terminal_blank_word_for_config(config);
-            words.extend(std::iter::repeat(terminal_blank_word).take(terminal_blank_ticks));
+            words.extend(std::iter::repeat_n(
+                terminal_blank_word,
+                terminal_blank_ticks,
+            ));
         }
 
         Ok((

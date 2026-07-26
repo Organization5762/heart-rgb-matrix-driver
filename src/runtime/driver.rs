@@ -171,7 +171,7 @@ impl MatrixDriverCore {
         }
 
         let mut frame = state.acquire_frame();
-        frame.write_rgba(&data, self.runtime.color_order);
+        frame.write_rgba(data, self.runtime.color_order);
         state.submit_frame(frame);
         let stats = state.stats_snapshot(
             self.runtime.width,

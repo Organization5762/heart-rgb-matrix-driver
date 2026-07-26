@@ -1,168 +1,135 @@
-# Heart RGB Matrix Driver Runtime
+# heart-rgb-matrix-driver
 
-`heart_rgb_matrix_driver` is the native display/runtime package used by the Python `heart`
-application. This crate owns the active runtime-facing matrix API, while the Piomatter work in
-this repo is limited to parity, benchmark, and checkout-patching tooling.
+`heart-rgb-matrix-driver` is a native HUB75 RGB matrix runtime with Rust and
+Python APIs. It accepts RGBA frames, converts them to the display's RGB888
+layout, queues frames on a background worker, and exposes Raspberry Pi 5
+transport and diagnostic tools.
 
-It provides two related pieces:
+The project is currently an alpha release. The Python package name is
+`heart_rgb_matrix_driver`; the Rust package name is
+`heart-rgb-matrix-driver`, with the Rust library imported as
+`heart_rgb_matrix_driver`.
 
-- a PyO3 extension that exposes the matrix driver and scene-management bridge
-  to Python
-- a Pi 5 backend that submits image frames to the patched kernel
-  `/dev/rp1-hub75` misc-device packer
+## Python API
 
-The package is small at the Python API boundary, but it owns the
-performance-sensitive display path on Raspberry Pi hardware.
+The Python wrapper follows the common `rgbmatrix` canvas workflow while also
+providing direct frame submission:
 
-## What Lives Here
+```python
+from PIL import Image
 
-### Python-facing extension
+from heart_rgb_matrix_driver import (
+    ColorOrder,
+    MatrixConfig,
+    MatrixDriver,
+    WiringProfile,
+)
 
-The Rust crate builds the private `_heart_rgb_matrix_driver` extension module and the Python
-shim package under [`python/heart_rgb_matrix_driver`](/Users/lampe/.codex/worktrees/b4c5/heart/rust/heart_rgb_matrix_driver/python/heart_rgb_matrix_driver).
-That surface is intentionally close to the existing Python matrix API:
+config = MatrixConfig(
+    wiring=WiringProfile.Regular,
+    panel_rows=64,
+    panel_cols=64,
+    chain_length=1,
+    parallel=1,
+    color_order=ColorOrder.RGB,
+)
+matrix = MatrixDriver(config)
 
-- `NativeMatrixDriver` accepts RGBA frames from Python
-- `MatrixDriverCore` runs the backend worker and queueing logic in Rust
-- `SceneManagerBridge` and `SceneSnapshot` keep scene-selection state in Rust
-- the Python wrapper exposes compatibility helpers such as
-  `CreateFrameCanvas()` and `SwapOnVSync()`
+try:
+    canvas = matrix.CreateFrameCanvas()
+    canvas.SetImage(Image.new("RGB", (64, 64), "red"), 0, 0)
+    matrix.SwapOnVSync(canvas)
+finally:
+    matrix.close()
+```
 
-### Pi 5 kernel packer path
+On unsupported hosts the driver selects a simulated backend, so applications
+and tests can exercise the API without RGB matrix hardware.
 
-The runtime Pi 5 path is implemented in
-[`src/runtime/rp1_hub75.rs`](/Users/lampe/code/heart/rust/heart_rgb_matrix_driver/src/runtime/rp1_hub75.rs).
+## Raspberry Pi 5 backend
 
-For each submitted image, Rust converts the Python RGBA buffer into the kernel
-UAPI's flat RGB888 layout and calls:
+The Pi 5 runtime can submit RGB888 frames to the `/dev/rp1-hub75` kernel
+interface. It configures the device, maps its shared slots, queues frames, and
+exposes packer, presentation, and worker counters through Rust, Python, and the
+`rp1_hub75_stats` binary.
 
-1. `open("/dev/rp1-hub75", O_RDWR | O_CLOEXEC)` during backend creation
-1. `ioctl(fd, RP1H_CONFIG, &mut rp1h_config)` with `slot_count = 2` and
-   `stream_format = RP1H_STREAM_STATE32`
-1. `mmap(NULL, cfg.mmap_size, PROT_READ, MAP_SHARED, fd, 0)` to keep the
-   queued packed stream visible to the display side
-1. `ioctl(fd, RP1H_QUEUE_FRAME, &rp1h_queue_frame { length, data, .. })` for
-   each submitted image, using `RP1H_QUEUE_F_REPLACE_PENDING` so animation
-   updates replace any unpresented pending frame
-1. optionally `ioctl(fd, RP1H_SIGNAL_VSYNC, &mut rp1h_vsync)` after queueing
-   only when `HEART_RP1_HUB75_SIGNAL_VSYNC_AFTER_QUEUE=1` is set for explicit
-   software-vsync bring-up
-1. optionally `ioctl(fd, RP1H_WAIT_PRESENT, &rp1h_wait_present)` when
-   `HEART_RP1_HUB75_WAIT_PRESENT_TIMEOUT_NS` is set
-1. optionally `ioctl(fd, RP1H_GET_PRESENT_STATS, &mut rp1h_present_stats)` when
-   `HEART_RP1_HUB75_LOG_STATS` is set
+The display-side worker must signal vertical synchronization at a safe frame
+boundary. The userspace runtime detects queued frames that make no presentation
+progress and reports the stalled worker instead of silently treating transport
+success as display success.
 
-Programmatic kernel packer counters are exposed through `RP1H_GET_STATS`, and
-queued presentation counters are exposed through `RP1H_GET_PRESENT_STATS`.
-Userspace can read both without constructing a display runtime:
+Existing `HEART_*` environment-variable names remain supported for
+compatibility. The most common settings are:
 
-- Rust: `heart_rgb_matrix_driver::rp1_hub75_read_pack_stats()`
-- Rust: `heart_rgb_matrix_driver::rp1_hub75_read_present_stats()`
-- Python: `heart_rgb_matrix_driver.rp1_hub75_get_stats()`
-- Python: `heart_rgb_matrix_driver.rp1_hub75_get_present_stats()`
-- CLI: `cargo run --bin rp1_hub75_stats -- /dev/rp1-hub75`
+- `HEART_MATRIX_MAX_PENDING_FRAMES`: bounded pending-frame count.
+- `HEART_RGB_MATRIX_BRIGHTNESS`: normalized output brightness from `0.0` to
+  `1.0`.
+- `HEART_RGB_MATRIX_GAMMA`: numeric gamma or `cie1931`.
+- `HEART_PI5_MATRIX_BACKEND`: Pi 5 backend selection.
+- `HEART_RP1_HUB75_WAIT_PRESENT_TIMEOUT_NS`: optional presentation wait.
+- `HEART_RP1_HUB75_LOG_STATS`: enable packer and presentation diagnostics.
 
-The display/worker side must call `RP1H_SIGNAL_VSYNC` at the safe frame
-boundary. That promotes the pending queued slot to the displayed slot and wakes
-optional `RP1H_WAIT_PRESENT` waiters. In the normal direct-RIO path this is
-handled by the display/worker side; the Rust-side environment switch is for
-software-vsync bring-up only and is disabled by default. The runtime now also
-fails fast once frames are queued without any present/vsync progress so the
-transport-only packer path cannot silently masquerade as a live display worker.
+See [runtime tuning](src/runtime/tuning.rs) for the complete set and defaults.
+Tuning values are cached when first read and should be set before constructing
+a driver.
 
-## High-Level Data Flow
+## Development
 
-1. Python renders an RGBA image.
-1. `NativeMatrixDriver.submit_rgba()` hands that frame to Rust.
-1. The Rust runtime drops alpha, optionally applies the configured channel
-   order, and stores a flat row-major RGB888 frame.
-1. On Pi 5, the backend submits that RGB888 frame to `/dev/rp1-hub75` with
-   `RP1H_QUEUE_FRAME`.
-1. The patched kernel packs the frame into the pending mmap slot as a STATE32
-   stream for the RP1-side consumer, then `RP1H_SIGNAL_VSYNC` makes it visible
-   at the next safe boundary.
+Prerequisites are Rust, Python 3.11 or newer, and
+[uv](https://docs.astral.sh/uv/).
 
-Two details matter for performance:
+```console
+uv sync
+uv run maturin develop --release
+uv run pytest
+cargo fmt --check
+cargo clippy --all-targets --all-features -- -D warnings
+cargo test
+uv run mypy
+uv run python -m mypy.stubtest heart_rgb_matrix_driver
+uv run maturin build --release
+```
 
-- the kernel UAPI expects RGB888, not RGBA, so the native runtime keeps its
-  queue buffers in the exact byte layout passed to `RP1H_QUEUE_FRAME`
-- the local patched kernel currently accepts the double-buffered shape
-  (`slot_count = 2`); wider queued rings remain kernel-side future work
+Regenerate the native extension stub after changing the PyO3 API:
 
-## Building
+```console
+cargo run --features stubgen --bin stub_gen
+```
 
-### Local development
+Regenerate the checked-in Rust PIO constants after changing a program in
+[`pio/`](pio/):
 
-- Install project dependencies with `uv`.
-- Build the extension in place with `maturin develop --release`.
-- Generate/update stubs with `cargo run --bin stub_gen`.
+```console
+uv run python tools/generate_pi5_pio_programs.py
+```
 
-The maturin configuration is pinned to a release build in
-[`pyproject.toml`](/Users/lampe/.codex/worktrees/b4c5/heart/rust/heart_rgb_matrix_driver/pyproject.toml),
-so packaged builds use optimized Rust code by default.
+Both generation commands must leave the working tree unchanged when their
+inputs have not changed.
 
-### Pi install path
+## Repository layout
 
-Use the repository installer rather than trying to install the package as a
-plain `pip` side effect:
+- [`src/`](src/) contains the Rust runtime, PyO3 extension, and diagnostic
+  binaries.
+- [`python/heart_rgb_matrix_driver/`](python/heart_rgb_matrix_driver/) contains
+  the typed Python wrapper.
+- [`pio/`](pio/) contains RP1 PIO source programs.
+- [`tools/`](tools/) contains deterministic generators.
+- [`tests/`](tests/) contains Python API and typing smoke coverage.
 
-- `make pi_install`
+## Provenance
 
-That path installs the Python package and the native userspace transport pieces
-needed for runtime and parity bring-up.
+This repository was extracted with `git subtree split` from
+`rust/heart_rgb_matrix_driver` in `Organization5762/heart`.
 
-## Runtime Tuning
+- Source Heart commit:
+  `786dacb390476c6fffe43c9a76e47e5031869408`
+- Resulting subtree split commit:
+  `8ab02f50c5f63ce5d6f35d89e598977d99281b3e`
 
-Behavioral tuning knobs for the Rust runtime live in
-[`src/runtime/tuning.rs`](/Users/lampe/.codex/worktrees/b4c5/heart/rust/heart_rgb_matrix_driver/src/runtime/tuning.rs)
-and use `HEART_*` environment variables. These are read once and cached on
-first use, so they should be set before the Python process imports or
-initializes `heart_rgb_matrix_driver`.
+The split commit is the initial `main` commit in this repository and retains the
+package's four meaningful source commits. Standalone repository changes begin
+after that commit.
 
-### General runtime
+## License
 
-- `HEART_MATRIX_SIMULATED_REFRESH_INTERVAL_MS`
-  Default: `16`
-  Controls the software refresh interval for the simulated backend used when
-  the runtime is not on a supported Pi target.
-
-- `HEART_MATRIX_PI4_REFRESH_INTERVAL_MS`
-  Default: `16`
-  Controls the software refresh interval for the current placeholder Pi 4
-  backend.
-
-- `HEART_MATRIX_MAX_PENDING_FRAMES`
-  Default: `2`
-  Sets the maximum queued frames waiting behind the active frame before the
-  oldest pending frame is dropped.
-
-- `HEART_PARALLEL_COLOR_REMAP_THRESHOLD_BYTES`
-  Default: `16384`
-  RGBA buffers at or above this size use Rayon for `gbr` channel remapping;
-  smaller buffers use the single-threaded path.
-
-### Pi 5 scan packer and parity tooling
-
-- `HEART_PI5_SCAN_DEFAULT_PWM_BITS`
-  Default: `11`
-  Default PWM bit depth used when constructing a Pi 5 scan config. Valid values
-  are `1..=16`.
-
-- `HEART_PI5_SCAN_PACK_PARALLEL_THRESHOLD_WORDS`
-  Default: `8192`
-  Packed scan jobs at or above this word count use Rayon to build row-pair /
-  bitplane groups in parallel.
-
-- `HEART_PI5_SCAN_MAX_DMA_BUFFER_BYTES`
-  Default: `22880`
-  Upper bound kept for parity experiments around packed Pi 5 transport sizing.
-
-## Where To Read Next
-
-- Packed scan format and layer split:
-  [`docs/research/pi5_scan_transport_layers.md`](/Users/lampe/.codex/worktrees/b4c5/heart/docs/research/pi5_scan_transport_layers.md)
-- Rust runtime entrypoints:
-  [`src/lib.rs`](/Users/lampe/.codex/worktrees/b4c5/heart/rust/heart_rgb_matrix_driver/src/lib.rs)
-- Backend selection and worker behavior:
-  [`src/runtime/backend.rs`](/Users/lampe/.codex/worktrees/b4c5/heart/rust/heart_rgb_matrix_driver/src/runtime/backend.rs),
-  [`src/runtime/driver.rs`](/Users/lampe/.codex/worktrees/b4c5/heart/rust/heart_rgb_matrix_driver/src/runtime/driver.rs)
+Licensed under the [Apache License 2.0](LICENSE).

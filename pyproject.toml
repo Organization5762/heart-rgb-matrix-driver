@@ -5,12 +5,45 @@ build-backend = "maturin"
 [project]
 name = "heart-rgb-matrix-driver"
 version = "0.1.0"
-description = "PyO3 scene-management bridge for the Heart runtime."
+description = "Native HUB75 RGB matrix runtime with Rust and Python APIs"
 readme = "README.md"
 requires-python = ">=3.11"
+license = "Apache-2.0"
+dependencies = [
+    "Pillow>=10",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Rust",
+    "Typing :: Typed",
+]
+
+[project.urls]
+Repository = "https://github.com/Organization5762/heart-rgb-matrix-driver"
+Issues = "https://github.com/Organization5762/heart-rgb-matrix-driver/issues"
+
+[dependency-groups]
+dev = [
+    "adafruit-circuitpython-pioasm>=1.3.7",
+    "maturin>=1.8,<2.0",
+    "mypy>=1.19",
+    "pytest>=8.4",
+]
 
 [tool.maturin]
 features = ["python-extension"]
 module-name = "heart_rgb_matrix_driver._heart_rgb_matrix_driver"
 profile = "release"
 python-source = "python"
+
+[tool.mypy]
+strict = true
+files = ["tests/typecheck_api.py"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

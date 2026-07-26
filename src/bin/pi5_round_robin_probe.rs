@@ -60,21 +60,11 @@ struct Rp1PioSmConfig {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct Rp1PioAddProgram {
     num_instrs: u16,
     origin: u16,
     instrs: [u16; 32],
-}
-
-impl Default for Rp1PioAddProgram {
-    fn default() -> Self {
-        Self {
-            num_instrs: 0,
-            origin: 0,
-            instrs: [0; 32],
-        }
-    }
 }
 
 #[repr(C)]

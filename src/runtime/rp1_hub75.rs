@@ -302,7 +302,7 @@ impl Rp1Hub75Backend {
 
         let frame_loader = Rp1Hub75FrameLoader::for_config(config, external_sram_slot_offset)?;
         let frame_bytes = frame_loader.queue_frame_bytes();
-        let pwm_bits = runtime_tuning().rp1_hub75_pwm_bits.min(11).max(1);
+        let pwm_bits = runtime_tuning().rp1_hub75_pwm_bits.clamp(1, 11);
         let dwell_shift_limit = runtime_tuning().rp1_hub75_dwell_shift_limit;
 
         let (cols, rows, panel_count, lane_count, chain_length) = if external_sram_slot_offset
