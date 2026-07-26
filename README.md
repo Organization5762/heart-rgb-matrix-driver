@@ -122,7 +122,7 @@ uv run cargo test --all-targets --locked
 uv run mypy
 uv run python -m mypy.stubtest heart_rgb_matrix_driver
 uv run maturin build --release --locked --compatibility pypi --out dist
-uv run maturin sdist --locked --out dist
+uv run maturin sdist --out dist
 ```
 
 The checked-in [`rust-toolchain.toml`](rust-toolchain.toml) pins the Rust

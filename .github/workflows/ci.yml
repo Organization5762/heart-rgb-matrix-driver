@@ -141,7 +141,7 @@ jobs:
         uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
           command: sdist
-          args: --locked --out dist
+          args: --out dist
           maturin-version: v1.14.1
           rust-toolchain: "1.96.1"
 
