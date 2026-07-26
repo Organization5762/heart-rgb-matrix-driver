@@ -1,0 +1,170 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    name: Rust
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@83679a892e2d95755f2dac6acb0bfd1e9ac5d548 # v6.1.0
+        with:
+          python-version: "3.11"
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy
+        run: cargo clippy --all-targets --all-features --locked -- -D warnings
+
+      - name: Run tests
+        run: cargo test --all-targets --locked
+
+  wheel:
+    name: Wheel (${{ matrix.artifact }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64
+            manylinux: "2014"
+            container: quay.io/pypa/manylinux2014_x86_64:latest
+            artifact: manylinux2014-x86_64
+          - runner: ubuntu-24.04-arm
+            target: aarch64
+            manylinux: "2014"
+            container: quay.io/pypa/manylinux2014_aarch64:latest
+            artifact: manylinux2014-aarch64
+          - runner: macos-15
+            target: aarch64
+            manylinux: "off"
+            container: "off"
+            artifact: macos-arm64
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@83679a892e2d95755f2dac6acb0bfd1e9ac5d548 # v6.1.0
+        with:
+          python-version: "3.11"
+
+      - name: Build wheel
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          args: --release --locked --compatibility pypi --out dist
+          container: ${{ matrix.container }}
+          manylinux: ${{ matrix.manylinux }}
+          maturin-version: v1.14.1
+          rust-toolchain: "1.96.1"
+          target: ${{ matrix.target }}
+
+      - name: Check stable ABI artifact name
+        shell: bash
+        run: |
+          shopt -s nullglob
+          wheels=(dist/*.whl)
+          test "${#wheels[@]}" -eq 1
+          case "${wheels[0]##*/}" in
+            heart_rgb_matrix_driver-*-cp311-abi3-*.whl) ;;
+            *)
+              echo "Unexpected wheel name: ${wheels[0]##*/}" >&2
+              exit 1
+              ;;
+          esac
+
+      - name: Test installed wheel
+        run: |
+          python -m pip install pytest==9.1.1 dist/*.whl
+          python -m pytest tests/test_api.py
+
+      - name: Install type checker
+        if: matrix.artifact == 'manylinux2014-x86_64'
+        run: python -m pip install mypy==2.3.0
+
+      - name: Test installed type information
+        if: matrix.artifact == 'manylinux2014-x86_64'
+        run: |
+          python -m mypy --strict tests/typecheck_api.py
+          python -m mypy.stubtest heart_rgb_matrix_driver
+
+      - name: Set up Python 3.14
+        if: matrix.artifact == 'manylinux2014-x86_64'
+        uses: actions/setup-python@83679a892e2d95755f2dac6acb0bfd1e9ac5d548 # v6.1.0
+        with:
+          python-version: "3.14"
+
+      - name: Test stable ABI on Python 3.14
+        if: matrix.artifact == 'manylinux2014-x86_64'
+        run: |
+          python -m pip install pytest==9.1.1 dist/*.whl
+          python -m pytest tests/test_api.py
+
+      - name: Upload wheel
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: wheel-${{ matrix.artifact }}
+          path: dist/*.whl
+          if-no-files-found: error
+
+  sdist:
+    name: Source distribution
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Build source distribution
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          command: sdist
+          args: --out dist
+          maturin-version: v1.14.1
+          rust-toolchain: "1.96.1"
+
+      - name: Check source distribution artifact name
+        shell: bash
+        run: |
+          shopt -s nullglob
+          sdists=(dist/heart_rgb_matrix_driver-*.tar.gz)
+          test "${#sdists[@]}" -eq 1
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@83679a892e2d95755f2dac6acb0bfd1e9ac5d548 # v6.1.0
+        with:
+          python-version: "3.11"
+
+      - name: Test installed source distribution
+        run: |
+          python -m pip install pytest==9.1.1 dist/*.tar.gz
+          python -m pytest tests/test_api.py
+
+      - name: Upload source distribution
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: sdist
+          path: dist/*.tar.gz
+          if-no-files-found: error

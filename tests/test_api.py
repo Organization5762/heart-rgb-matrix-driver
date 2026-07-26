@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from importlib.metadata import version
+
 from PIL import Image
 import pytest
 
@@ -11,7 +13,7 @@ def test_public_python_api_uses_simulated_backend_without_hardware(
 ) -> None:
     monkeypatch.setenv("HEART_PI5_MATRIX_BACKEND", "simulated")
 
-    assert rgb_matrix.bridge_version() == "0.1.0"
+    assert rgb_matrix.bridge_version() == version("heart-rgb-matrix-driver")
 
     config = rgb_matrix.MatrixConfig(
         wiring=rgb_matrix.WiringProfile.Regular,
