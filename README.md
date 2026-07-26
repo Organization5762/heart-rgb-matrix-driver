@@ -74,27 +74,67 @@ See [runtime tuning](src/runtime/tuning.rs) for the complete set and defaults.
 Tuning values are cached when first read and should be set before constructing
 a driver.
 
+## Platform and ABI support
+
+Python wheels use CPython's stable ABI with a `cp311-abi3` tag. CI verifies the
+minimum supported GIL-enabled CPython 3.11 runtime and reuses the same Linux
+x86_64 wheel on GIL-enabled CPython 3.14. PyPy and free-threaded CPython are not
+currently validated.
+
+| Environment | Hosted CI evidence | Runtime expectation |
+| --- | --- | --- |
+| Linux x86_64 | Builds and imports a `manylinux2014` wheel; runs the simulated API on Python 3.11 and 3.14. | Supported without Raspberry Pi hardware through the simulated backend. |
+| Linux aarch64 | Builds and imports a `manylinux2014` wheel on a generic GitHub-hosted ARM64 runner; runs the simulated API on Python 3.11. | Intended wheel for 64-bit Raspberry Pi OS, subject to the hardware requirements below. |
+| macOS arm64 | Builds and imports a native wheel; runs the simulated API on Python 3.11. | Supported for development and simulation only. |
+| Other targets | No wheel or import job. | Windows, Intel macOS, 32-bit Raspberry Pi OS, and other targets have no compatibility claim yet. |
+
+Hosted CI does not contain a Raspberry Pi, HUB75 panel, RP1 peripheral, or
+patched kernel. It therefore does not exercise GPIO, ioctl/mmap behavior,
+presentation timing, or image output. The Pi 5 hardware backend requires
+64-bit Raspberry Pi OS, a kernel exposing `/dev/rp1-hub75`, and a compatible
+display-side worker. Those requirements need a separate physical-device test;
+a successful aarch64 wheel job proves packaging and generic ARM64 execution,
+not hardware operation.
+
+CI stores build products as run artifacts without publishing them:
+
+- `wheel-manylinux2014-x86_64`
+- `wheel-manylinux2014-aarch64`
+- `wheel-macos-arm64`
+- `sdist`
+
+The wheel filenames follow
+`heart_rgb_matrix_driver-<version>-cp311-abi3-<platform>.whl`; the source
+distribution follows `heart_rgb_matrix_driver-<version>.tar.gz`.
+
 ## Development
 
 Prerequisites are Rust, Python 3.11 or newer, and
 [uv](https://docs.astral.sh/uv/).
 
 ```console
-uv sync
-uv run maturin develop --release
+uv sync --locked
+uv run maturin develop --uv --release --locked
 uv run pytest
-cargo fmt --check
-cargo clippy --all-targets --all-features -- -D warnings
-cargo test
+uv run cargo fmt --check
+uv run cargo clippy --all-targets --all-features --locked -- -D warnings
+uv run cargo test --all-targets --locked
 uv run mypy
 uv run python -m mypy.stubtest heart_rgb_matrix_driver
-uv run maturin build --release
+uv run maturin build --release --locked --compatibility pypi --out dist
+uv run maturin sdist --locked --out dist
 ```
+
+The checked-in [`rust-toolchain.toml`](rust-toolchain.toml) pins the Rust
+compiler and required formatting/lint components. `Cargo.lock` and `uv.lock`
+pin the Rust and Python development dependency graphs. A source checkout can
+build wheels and source distributions, but no command in this repository
+publishes them.
 
 Regenerate the native extension stub after changing the PyO3 API:
 
 ```console
-cargo run --features stubgen --bin stub_gen
+uv run cargo run --locked --features stubgen --bin stub_gen
 ```
 
 Regenerate the checked-in Rust PIO constants after changing a program in
@@ -134,3 +174,6 @@ after that commit.
 ## License
 
 Licensed under the [Apache License 2.0](LICENSE).
+
+Release history and extraction provenance are recorded in
+[`CHANGELOG.md`](CHANGELOG.md).
