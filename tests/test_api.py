@@ -1,11 +1,16 @@
 from __future__ import annotations
 
 from PIL import Image
+import pytest
 
 import heart_rgb_matrix_driver as rgb_matrix
 
 
-def test_public_python_api_uses_simulated_backend_without_hardware() -> None:
+def test_public_python_api_uses_simulated_backend_without_hardware(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("HEART_PI5_MATRIX_BACKEND", "simulated")
+
     assert rgb_matrix.bridge_version() == "0.1.0"
 
     config = rgb_matrix.MatrixConfig(
@@ -29,6 +34,6 @@ def test_public_python_api_uses_simulated_backend_without_hardware() -> None:
         stats = matrix.stats()
         assert stats.width == 3
         assert stats.height == 2
-        assert stats.backend_name
+        assert stats.backend_name == "simulated"
     finally:
         matrix.close()
