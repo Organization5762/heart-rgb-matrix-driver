@@ -84,7 +84,7 @@ fn main() -> Result<(), String> {
     while Instant::now() < deadline {
         session.present(&frame)?;
         submits += 1;
-        if submits == 1 || submits % 256 == 0 {
+        if submits == 1 || submits.is_multiple_of(256) {
             probe_log(format!("presented_submits={submits}"));
         }
     }

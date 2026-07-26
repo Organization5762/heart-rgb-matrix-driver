@@ -96,21 +96,6 @@ impl WorkerState {
         self.closed
     }
 
-    #[cfg(test)]
-    pub(crate) fn pending_len(&self) -> usize {
-        self.pending_frames.len()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn available_buffers(&self) -> usize {
-        self.frame_pool.available()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn dropped_frames(&self) -> u64 {
-        self.stats.dropped_frames()
-    }
-
     fn recycle_pending_frames(&mut self) {
         while let Some(pending_frame) = self.pending_frames.pop_front() {
             self.recycle_frame(pending_frame);

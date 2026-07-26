@@ -1,19 +1,13 @@
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import adafruit_pioasm
 
-ROOT_DIR = Path(__file__).resolve().parents[3]
-PIO_DIR = ROOT_DIR / "rust" / "heart_rgb_matrix_driver" / "pio"
-RUST_OUTPUT_PATH = (
-    ROOT_DIR
-    / "rust"
-    / "heart_rgb_matrix_driver"
-    / "src"
-    / "runtime"
-    / "pi5_pio_programs_generated.rs"
-)
+ROOT_DIR = Path(__file__).resolve().parents[1]
+PIO_DIR = ROOT_DIR / "pio"
+RUST_OUTPUT_PATH = ROOT_DIR / "src" / "runtime" / "pi5_pio_programs_generated.rs"
 
 PROGRAMS = (
     {
@@ -71,6 +65,7 @@ def main() -> None:
             ]
         )
     RUST_OUTPUT_PATH.write_text("\n".join(lines), encoding="utf-8")
+    subprocess.run(["rustfmt", RUST_OUTPUT_PATH], check=True)
 
 
 if __name__ == "__main__":

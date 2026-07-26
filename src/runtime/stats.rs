@@ -54,9 +54,4 @@ impl WorkerStats {
             backend_name: backend_name.to_string(),
         }
     }
-
-    #[cfg(test)]
-    pub(crate) fn dropped_frames(&self) -> u64 {
-        self.dropped_frames
-    }
 }

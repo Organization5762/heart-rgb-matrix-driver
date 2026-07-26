@@ -1,7 +1,13 @@
 [package]
-name = "heart_rgb_matrix_driver"
+name = "heart-rgb-matrix-driver"
 version = "0.1.0"
 edition = "2021"
+description = "Native HUB75 RGB matrix runtime with Rust and Python APIs"
+license = "Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/Organization5762/heart-rgb-matrix-driver"
+keywords = ["hub75", "led", "raspberry-pi", "rgb-matrix"]
+categories = ["hardware-support", "multimedia::images"]
 publish = false
 
 [lib]

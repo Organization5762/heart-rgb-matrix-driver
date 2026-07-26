@@ -19,3 +19,21 @@ from .matrix import FrameCanvas as FrameCanvas
 from .matrix import MatrixConfig as MatrixConfig
 from .matrix import MatrixDriver as MatrixDriver
 from .matrix import MatrixStats as MatrixStats
+
+__all__ = (
+    "ColorOrder",
+    "FrameCanvas",
+    "MatrixConfig",
+    "MatrixDriver",
+    "MatrixStats",
+    "NativeMatrixDriver",
+    "NativeMatrixStats",
+    "Rp1Hub75PresentStats",
+    "Rp1Hub75Stats",
+    "Rp1Hub75WorkerStatus",
+    "WiringProfile",
+    "bridge_version",
+    "rp1_hub75_get_present_stats",
+    "rp1_hub75_get_stats",
+    "rp1_hub75_get_worker_status",
+)
