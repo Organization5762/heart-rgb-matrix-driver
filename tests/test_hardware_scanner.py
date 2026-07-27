@@ -36,7 +36,9 @@ def test_simulated_scanner_uses_pwm_argument_and_verifies_cleanup(
 
     assert result.slot_metadata == hex(0x48500006)
     assert result.counter_delta > 0
-    assert result.cleanup_verified
+    assert result.cleanup.verified
+    assert int(result.cleanup.reset_register, 0) & (1 << 31)
+    assert result.cleanup.output_enable_state
     assert operations.cleanup_count == 1
 
 
@@ -112,7 +114,7 @@ def test_stop_event_interrupts_scanner_and_cleanup_is_observed(
         timer.cancel()
 
     assert result.interrupted
-    assert result.cleanup_verified
+    assert result.cleanup.verified
     assert operations.cleanup_count == 1
 
 
@@ -136,7 +138,7 @@ result = run_scanner(
 )
 Path({str(output)!r}).write_text(json.dumps({{
     "cleanup_count": operations.cleanup_count,
-    "cleanup_verified": result.cleanup_verified,
+    "cleanup_verified": result.cleanup.verified,
     "interrupted": result.interrupted,
 }}))
 """

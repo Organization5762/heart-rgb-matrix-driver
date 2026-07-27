@@ -7,7 +7,7 @@ set -eu
 usage()
 {
 	cat >&2 <<'EOF'
-usage: rp1_core1_build_payloads.sh [--all | payload.s ...]
+usage: build_payloads.sh payload.s [...]
 
 Builds each Cortex-M3 Thumb assembly payload to payload.bin in the current
 directory. Run this from the installed scanner-source staging directory created
@@ -59,10 +59,6 @@ elif have clang && have ld.lld && have llvm-objcopy; then
 else
 	echo "missing payload toolchain: need arm-none-eabi-* or clang+ld.lld+llvm-objcopy" >&2
 	exit 1
-fi
-
-if [ "$1" = "--all" ]; then
-	set -- rp1_core1_*.s
 fi
 
 for src in "$@"; do

@@ -10,12 +10,12 @@ import platform
 import shutil
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict
 from datetime import UTC, datetime
 from importlib.metadata import distribution
 from pathlib import Path
-from typing import Final
+from typing import Final, Protocol
 
 from heart_rgb_matrix_driver import (
     ColorOrder,
@@ -30,8 +30,10 @@ from heart_rgb_matrix_driver import (
 from ._system import HostIdentity
 from .contract import hardware_contract
 from .scanner import (
+    CORE1_RESET_MASK,
     DEFAULT_DEVICE_PATH,
     DEFAULT_INSTALL_ROOT,
+    STOPPED_STATUS,
     SUPPORTED_SCANNER_PROFILE,
     HardwareScannerOperations,
     ScannerPaths,
@@ -48,6 +50,14 @@ HISTORICAL_HEART_MODULE_SHA256: Final[str] = (
     "243a23ffb5195c0196cb117b8530c04aa870c2d0a3aa0867b054a794b3d02141"
 )
 UAPI_VERSION: Final[int] = 1
+
+
+class _QualificationDriver(Protocol):
+    def submit_rgba(self, rgba: bytes, width: int, height: int) -> None: ...
+
+    def clear(self) -> None: ...
+
+    def close(self) -> None: ...
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -130,7 +140,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     pack_before = rp1_hub75_get_stats(str(args.device))
     present_before = rp1_hub75_get_present_stats(str(args.device))
-    driver: MatrixDriver | None = None
+    driver: _QualificationDriver | None = None
     if pwm_bits == 11:
         driver = _publish_production_frame()
     else:
@@ -193,7 +203,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     return 0
 
 
-def _publish_production_frame() -> MatrixDriver:
+def _publish_production_frame(
+    driver_factory: Callable[[MatrixConfig], _QualificationDriver] = MatrixDriver,
+) -> _QualificationDriver:
     os.environ["HEART_PI5_MATRIX_BACKEND"] = "rp1-hub75"
     os.environ["HEART_RP1_HUB75_EXTERNAL_SRAM_SLOT_OFFSET"] = hex(
         _HARDWARE_CONTRACT.frame_slot_offset
@@ -208,8 +220,18 @@ def _publish_production_frame() -> MatrixDriver:
         parallel=1,
         color_order=ColorOrder.RGB,
     )
-    driver = MatrixDriver(config)
-    driver.submit_rgba(bytes((0, 0, 255, 255)) * (256 * 64), 256, 64)
+    driver = driver_factory(config)
+    try:
+        driver.submit_rgba(bytes((0, 0, 255, 255)) * (256 * 64), 256, 64)
+    except BaseException as submit_error:
+        try:
+            driver.close()
+        except BaseException as close_error:
+            raise BaseExceptionGroup(
+                "Production frame submission and driver close both failed.",
+                [submit_error, close_error],
+            ) from None
+        raise
     return driver
 
 
@@ -411,8 +433,28 @@ def _assert_qualification(
         failures.append(f"slot metadata {scanner_result.slot_metadata} != {expected_metadata}")
     if scanner_result.counter_delta <= 0:
         failures.append("scanner frame counter made no progress")
-    if not scanner_result.cleanup_verified:
+    if not scanner_result.cleanup.verified:
         failures.append("scanner cleanup was not observed")
+    try:
+        reset_register = int(scanner_result.cleanup.reset_register, 0)
+    except ValueError:
+        failures.append(
+            f"scanner cleanup reset register is invalid: {scanner_result.cleanup.reset_register!r}"
+        )
+    else:
+        if reset_register & CORE1_RESET_MASK == 0:
+            failures.append(
+                "scanner cleanup did not observe the core1 reset bit: "
+                f"{scanner_result.cleanup.reset_register}"
+            )
+    if not scanner_result.cleanup.output_enable_state:
+        failures.append("scanner cleanup did not record output-enable state")
+    if scanner_result.cleanup.status != hex(STOPPED_STATUS):
+        failures.append(
+            f"scanner cleanup status {scanner_result.cleanup.status} != {hex(STOPPED_STATUS)}"
+        )
+    if scanner_result.cleanup.control != hex(0):
+        failures.append(f"scanner cleanup control {scanner_result.cleanup.control} != 0x0")
     required_transport = {
         "bytes_packed",
         "frames_dropped",

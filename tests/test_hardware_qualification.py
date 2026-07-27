@@ -5,10 +5,12 @@ from dataclasses import replace
 import pytest
 from heart_rgb_matrix_driver.hardware.contract import hardware_contract
 from heart_rgb_matrix_driver.hardware.qualification import (
+    _publish_production_frame,
     build_qualification_record,
 )
 from heart_rgb_matrix_driver.hardware.scanner import (
     SUPPORTED_SCANNER_PROFILE,
+    ScannerCleanupEvidence,
     ScannerResult,
 )
 
@@ -28,7 +30,13 @@ def _scanner_result(pwm_bits: int) -> ScannerResult:
         elapsed_seconds=1.0,
         payload_sha256="a" * 64,
         payload_source_sha256="b" * 64,
-        cleanup_verified=True,
+        cleanup=ScannerCleanupEvidence(
+            reset_register=hex(1 << 31),
+            status=hex(0x53544F50),
+            control=hex(0),
+            output_enable_state="gpio 18: op dh",
+            verified=True,
+        ),
         interrupted=False,
     )
 
@@ -135,7 +143,17 @@ def test_success_record_contains_complete_provenance(
     ("scanner_change", "transport_change", "expected"),
     (
         ({"counter_delta": 0}, {}, "frame counter"),
-        ({"cleanup_verified": False}, {}, "cleanup"),
+        ({"cleanup": replace(_scanner_result(6).cleanup, verified=False)}, {}, "cleanup"),
+        (
+            {"cleanup": replace(_scanner_result(6).cleanup, reset_register="0x0")},
+            {},
+            "reset bit",
+        ),
+        (
+            {"cleanup": replace(_scanner_result(6).cleanup, output_enable_state="")},
+            {},
+            "output-enable",
+        ),
         ({}, {"frames_packed_delta": 0}, "packer"),
         ({}, {"frames_queued_delta": 0}, "queue"),
         ({}, {"last_error": 7}, "last_error=7"),
@@ -204,3 +222,41 @@ def test_mismatched_provenance_exits_nonzero(
             },
             toolchain=_toolchain(),
         )
+
+
+@pytest.mark.parametrize("close_fails", (False, True))
+def test_production_submit_failure_always_closes_driver_and_preserves_failures(
+    close_fails: bool,
+) -> None:
+    driver = _FailingSubmitDriver(close_fails=close_fails)
+
+    if close_fails:
+        with pytest.raises(BaseExceptionGroup) as raised:
+            _publish_production_frame(lambda _config: driver)
+        assert [str(error) for error in raised.value.exceptions] == [
+            "Injected frame submission failure.",
+            "Injected driver close failure.",
+        ]
+    else:
+        with pytest.raises(RuntimeError, match="Injected frame submission failure"):
+            _publish_production_frame(lambda _config: driver)
+
+    assert driver.close_called
+
+
+class _FailingSubmitDriver:
+    def __init__(self, *, close_fails: bool) -> None:
+        self.close_fails = close_fails
+        self.close_called = False
+
+    def submit_rgba(self, rgba: bytes, width: int, height: int) -> None:
+        del rgba, width, height
+        raise RuntimeError("Injected frame submission failure.")
+
+    def clear(self) -> None:
+        raise AssertionError("Failed submission must not clear an unreturned driver.")
+
+    def close(self) -> None:
+        self.close_called = True
+        if self.close_fails:
+            raise RuntimeError("Injected driver close failure.")

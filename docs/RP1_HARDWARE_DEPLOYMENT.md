@@ -50,7 +50,17 @@ sudo heart-rgb-hardware uninstall --execute
 Choose exactly one service manager. `none` installs the module/assets without
 starting a scanner. The scanner handles SIGINT/SIGTERM, holds RP1 core1 in
 reset, clears the scanner control word, drives active-low OE high, and verifies
-status/control/OE readback before exiting.
+the RP1 reset register, status/control SRAM, and OE readback before exiting.
+
+The installer rejects an existing opposite-manager definition and the legacy
+Heart `[program:heart-rp1-scanner]` stanza before mutating the host. For the
+Heart migration, quiesce the old owner first: `supervisorctl stop
+heart-rp1-scanner`, remove only that program stanza from
+`/etc/supervisor/conf.d/heart-totem.conf`, then run `supervisorctl reread` and
+`supervisorctl update` and verify `supervisorctl status heart-rp1-scanner`
+reports no such process. Only then install this package with the chosen manager.
+The later Heart cleanup removes the repository stanza and wrapper permanently;
+these steps prevent a transition interval with two scanner owners.
 
 ## Installed diagnostics
 

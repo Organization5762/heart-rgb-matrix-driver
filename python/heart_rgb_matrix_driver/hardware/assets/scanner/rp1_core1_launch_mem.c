@@ -353,12 +353,22 @@ int main(int argc, char **argv)
 
 	map_rp1();
 	if (reset_only) {
+		uint32_t reset_state;
+
 		write_peri32(RP1_RESETS_BASE | RP1_RESETS_SET, RP1_CORE1_RESET);
 		usleep(100000);
+		reset_state = read_peri32(RP1_RESETS_BASE);
+		if (!(reset_state & RP1_CORE1_RESET)) {
+			fprintf(stderr,
+				"core1 reset verification failed reset=0x%08x expected_mask=0x%08x\n",
+				reset_state, RP1_CORE1_RESET);
+			return 7;
+		}
 		write_sram32(SCANNER_CTRL_ADDR, 0);
 		write_sram32(SCANNER_STATUS_ADDR, SCANNER_STOPPED_STATUS);
 		__sync_synchronize();
-		printf("core1 held in reset status=0x%08x control=0x%08x\n",
+		printf("core1 held in reset reset=0x%08x status=0x%08x control=0x%08x\n",
+		       reset_state,
 		       read_sram32(SCANNER_STATUS_ADDR),
 		       read_sram32(SCANNER_CTRL_ADDR));
 		return 0;

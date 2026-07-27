@@ -57,6 +57,26 @@ def test_every_scanner_source_has_truthful_spdx_ownership() -> None:
             assert "SPDX-License-Identifier: Apache-2.0" in text
 
 
+def test_payload_builder_requires_explicit_sources_and_names_installed_asset() -> None:
+    builder = next(
+        resource for path, resource in iter_asset_files() if path.name == "build_payloads.sh"
+    ).read_text(encoding="utf-8")
+
+    assert "usage: build_payloads.sh payload.s [...]" in builder
+    assert "--all" not in builder
+
+
+def test_reset_helper_reads_and_checks_core1_reset_register_before_reporting_stop() -> None:
+    launcher = next(
+        resource for path, resource in iter_asset_files() if path.name == "rp1_core1_launch_mem.c"
+    ).read_text(encoding="utf-8")
+
+    assert "reset_state = read_peri32(RP1_RESETS_BASE);" in launcher
+    assert "if (!(reset_state & RP1_CORE1_RESET))" in launcher
+    assert "core1 reset verification failed" in launcher
+    assert "core1 held in reset reset=0x%08x" in launcher
+
+
 def test_direct_gpio_diagnostic_matches_the_supported_scanner_pinout() -> None:
     contract = hardware_contract()
     diagnostic_pins = {gpio for _name, gpio, _level in PIN_PATTERN}

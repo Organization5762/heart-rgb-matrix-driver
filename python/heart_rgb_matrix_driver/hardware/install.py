@@ -26,6 +26,7 @@ MODULES_LOAD_PATH: Final[Path] = Path("etc/modules-load.d/rp1-hub75.conf")
 UDEV_RULE_PATH: Final[Path] = Path("etc/udev/rules.d/99-rp1-hub75.rules")
 SYSTEMD_UNIT_PATH: Final[Path] = Path("etc/systemd/system/heart-rgb-matrix-scanner.service")
 SUPERVISOR_PATH: Final[Path] = Path("etc/supervisor/conf.d/heart-rgb-matrix-scanner.conf")
+LEGACY_HEART_SUPERVISOR_PATH: Final[Path] = Path("etc/supervisor/conf.d/heart-totem.conf")
 SCANNER_ENV_PATH: Final[Path] = Path("etc/heart-rgb-matrix-driver/scanner.env")
 INSTALL_STATE_PATH: Final[Path] = Path("var/lib/heart-rgb-matrix-driver/install-state.json")
 BACKUP_ROOT: Final[Path] = Path("var/lib/heart-rgb-matrix-driver/backups")
@@ -264,6 +265,7 @@ def install_hardware(
         raise RuntimeError(
             f"Hardware install state already exists at {state_path}; uninstall it first."
         )
+    _validate_service_exclusivity(root, service_manager)
     executable = _validate_scanner_executable(scanner_executable, require_exists=True)
     if root == Path("/"):
         if not build:
@@ -275,11 +277,6 @@ def install_hardware(
     staging_parent.mkdir(parents=True, exist_ok=True)
     controller = hardware_controller or (
         _SystemHardwareController(command_runner) if root == Path("/") and build else None
-    )
-    runtime_state = (
-        controller.capture(service_manager)
-        if controller is not None
-        else RuntimeState(False, False, False)
     )
     with tempfile.TemporaryDirectory(
         prefix="heart-rgb-matrix-driver-", dir=staging_parent
@@ -313,8 +310,17 @@ def install_hardware(
             json.dumps(manifest, indent=2, sort_keys=True) + "\n",
             encoding="utf-8",
         )
+        runtime_state = (
+            controller.capture(service_manager)
+            if controller is not None
+            else RuntimeState(False, False, False)
+        )
         transaction = _InstallTransaction(root)
         try:
+            if controller is not None:
+                controller.deactivate(service_manager)
+                if checkpoint is not None:
+                    checkpoint("hardware_deactivated")
             _commit_staged_files(
                 staging_root,
                 root,
@@ -363,8 +369,10 @@ def uninstall_hardware(
     *,
     execute: bool,
     command_runner: CommandRunner = run_command,
+    hardware_controller: HardwareController | None = None,
+    file_restorer: Callable[[Path, list[InstalledFile]], None] | None = None,
 ) -> dict[str, object]:
-    """Restore every file and runtime state captured by the last install."""
+    """Best-effort restore every file and runtime state captured by the last install."""
 
     state_path = root / INSTALL_STATE_PATH
     if not state_path.is_file():
@@ -377,15 +385,37 @@ def uninstall_hardware(
         require_root()
     service_manager = ServiceManager(state["service_manager"])
     runtime_state = RuntimeState(**state["runtime_state"])
-    if root == Path("/"):
-        _deactivate_hardware(service_manager, command_runner)
+    controller = hardware_controller or (
+        _SystemHardwareController(command_runner) if root == Path("/") else None
+    )
     entries = [
         InstalledFile(destination=item["destination"], backup=item["backup"])
         for item in state["files"]
     ]
-    _restore_installed_files(root, entries)
-    if root == Path("/"):
-        _restore_prior_runtime_state(service_manager, runtime_state, command_runner)
+    restore_files = file_restorer or _restore_installed_files
+    errors: list[BaseException] = []
+    if controller is not None:
+        try:
+            controller.deactivate(service_manager)
+        except BaseException as error:
+            errors.append(error)
+    try:
+        restore_files(root, entries)
+    except BaseException as error:
+        errors.append(error)
+    if controller is not None:
+        try:
+            controller.restore(service_manager, runtime_state)
+        except BaseException as error:
+            errors.append(error)
+    if errors:
+        if len(errors) == 1:
+            raise errors[0]
+        raise BaseExceptionGroup(
+            "Hardware uninstall could not restore every file and prior runtime state.",
+            errors,
+        )
+
     state_path.unlink(missing_ok=True)
     backup_directory = root / state["backup_directory"]
     shutil.rmtree(backup_directory, ignore_errors=True)
@@ -442,6 +472,39 @@ def _validate_scanner_executable(path: Path, *, require_exists: bool) -> Path:
             f"Scanner executable must be an installed executable file, got {resolved}."
         )
     return resolved
+
+
+def _validate_service_exclusivity(root: Path, selected: ServiceManager) -> None:
+    conflicts: list[str] = []
+    systemd_path = root / SYSTEMD_UNIT_PATH
+    supervisor_path = root / SUPERVISOR_PATH
+    legacy_heart_path = root / LEGACY_HEART_SUPERVISOR_PATH
+    if selected is not ServiceManager.SYSTEMD and systemd_path.is_file():
+        conflicts.append(f"systemd definition exists at {systemd_path}")
+    if selected is not ServiceManager.SUPERVISOR and supervisor_path.is_file():
+        conflicts.append(f"Supervisor definition exists at {supervisor_path}")
+    if legacy_heart_path.is_file() and "[program:heart-rp1-scanner]" in legacy_heart_path.read_text(
+        encoding="utf-8"
+    ):
+        conflicts.append(f"legacy Heart scanner definition exists at {legacy_heart_path}")
+    if root == Path("/"):
+        if selected is not ServiceManager.SYSTEMD and (
+            _command_succeeds(("systemctl", "is-enabled", "heart-rgb-matrix-scanner"))
+            or _command_succeeds(("systemctl", "is-active", "heart-rgb-matrix-scanner"))
+        ):
+            conflicts.append("systemd heart-rgb-matrix-scanner is enabled or active")
+        if selected is not ServiceManager.SUPERVISOR and _command_succeeds(
+            ("supervisorctl", "status", "heart-rgb-matrix-scanner")
+        ):
+            conflicts.append("Supervisor heart-rgb-matrix-scanner is active")
+        if _command_succeeds(("supervisorctl", "status", "heart-rp1-scanner")):
+            conflicts.append("legacy Supervisor heart-rp1-scanner is active")
+    if conflicts:
+        raise RuntimeError(
+            "Refusing hardware install because scanner service ownership is not exclusive: "
+            + "; ".join(conflicts)
+            + ". Stop and remove the conflicting scanner definition before retrying."
+        )
 
 
 def _copy_assets(target: Path) -> None:

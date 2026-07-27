@@ -37,6 +37,7 @@ STOPPED_STATUS: Final[int] = 0x53544F50
 EXPECTED_SLOT_HIGH: Final[int] = 0x00000010
 SLOT_METADATA_OFFSET: Final[int] = 16
 SCANNER_GPIO_PINS: Final[tuple[int, ...]] = tuple(pin.gpio for pin in _HARDWARE_CONTRACT.pins)
+CORE1_RESET_MASK: Final[int] = 1 << 31
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,6 +69,15 @@ class ScannerPaths:
 
 
 @dataclass(frozen=True, slots=True)
+class ScannerCleanupEvidence:
+    reset_register: str
+    status: str
+    control: str
+    output_enable_state: str
+    verified: bool
+
+
+@dataclass(frozen=True, slots=True)
 class ScannerResult:
     profile: str
     pwm_bits: int
@@ -80,7 +90,7 @@ class ScannerResult:
     elapsed_seconds: float
     payload_sha256: str
     payload_source_sha256: str
-    cleanup_verified: bool
+    cleanup: ScannerCleanupEvidence
     interrupted: bool
 
 
@@ -91,7 +101,7 @@ class ScannerOperations(Protocol):
 
     def write_word(self, paths: ScannerPaths, offset: int, value: int) -> None: ...
 
-    def stop_and_blank(self, paths: ScannerPaths) -> bool: ...
+    def stop_and_blank(self, paths: ScannerPaths) -> ScannerCleanupEvidence: ...
 
 
 class HardwareScannerOperations:
@@ -123,13 +133,24 @@ class HardwareScannerOperations:
             check=True,
         )
 
-    def stop_and_blank(self, paths: ScannerPaths) -> bool:
+    def stop_and_blank(self, paths: ScannerPaths) -> ScannerCleanupEvidence:
         errors: list[BaseException] = []
+        reset_register = 0
         try:
-            subprocess.run(
+            reset_result = subprocess.run(
                 (str(paths.helper("rp1_core1_launch_mem")), "-R"),
                 check=True,
+                capture_output=True,
+                encoding="utf-8",
             )
+            reset_register = _parse_reset_register(reset_result.stdout)
+            if reset_register & CORE1_RESET_MASK == 0:
+                errors.append(
+                    RuntimeError(
+                        "RP1 scanner cleanup did not observe core1 held in reset: "
+                        f"reset={hex(reset_register)}."
+                    )
+                )
         except BaseException as error:
             errors.append(error)
 
@@ -143,6 +164,8 @@ class HardwareScannerOperations:
                 subprocess.run(command, check=True)
             except BaseException as error:
                 errors.append(error)
+        status = -1
+        control = -1
         try:
             status = self.read_word(paths, STATUS_OFFSET)
             control = self.read_word(paths, CONTROL_OFFSET)
@@ -155,6 +178,7 @@ class HardwareScannerOperations:
                 )
         except BaseException as error:
             errors.append(error)
+        pin_state = ""
         try:
             pin_state = subprocess.run(
                 ("pinctrl", "get", str(_HARDWARE_CONTRACT.pins[0].gpio)),
@@ -174,7 +198,13 @@ class HardwareScannerOperations:
             errors.append(error)
         if errors:
             raise BaseExceptionGroup("RP1 scanner cleanup did not complete safely.", errors)
-        return True
+        return ScannerCleanupEvidence(
+            reset_register=hex(reset_register),
+            status=hex(status),
+            control=hex(control),
+            output_enable_state=pin_state,
+            verified=True,
+        )
 
 
 class SimulatedScannerOperations:
@@ -221,14 +251,20 @@ class SimulatedScannerOperations:
             raise RuntimeError("Injected scanner start failure.")
         self._words[offset] = value
 
-    def stop_and_blank(self, paths: ScannerPaths) -> bool:
+    def stop_and_blank(self, paths: ScannerPaths) -> ScannerCleanupEvidence:
         del paths
         self.cleanup_count += 1
         self._words[CONTROL_OFFSET] = 0
         self._words[STATUS_OFFSET] = STOPPED_STATUS
         if "cleanup" in self._fail_stages:
             raise RuntimeError("Injected scanner cleanup failure.")
-        return True
+        return ScannerCleanupEvidence(
+            reset_register=hex(CORE1_RESET_MASK),
+            status=hex(STOPPED_STATUS),
+            control=hex(0),
+            output_enable_state="gpio 18: op dh",
+            verified=True,
+        )
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -295,7 +331,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         operations = HardwareScannerOperations()
 
     if args.command == "stop":
-        print(json.dumps({"cleanup_verified": operations.stop_and_blank(paths)}))
+        print(json.dumps(asdict(operations.stop_and_blank(paths)), indent=2, sort_keys=True))
         return 0
     source_hash, payload_hash = validate_scanner_paths(paths, args.pwm_bits)
     result = run_scanner(
@@ -374,7 +410,7 @@ def run_scanner(
 
     _validate_runtime_options(frame_slot_offset, seconds)
     event = stop_event or threading.Event()
-    cleanup_verified = False
+    cleanup: ScannerCleanupEvidence | None = None
     interrupted = False
     primary_error: BaseException | None = None
     status = 0
@@ -411,7 +447,7 @@ def run_scanner(
     except BaseException as error:
         primary_error = error
     try:
-        cleanup_verified = operations.stop_and_blank(paths)
+        cleanup = operations.stop_and_blank(paths)
     except BaseException as cleanup_error:
         if primary_error is not None:
             raise BaseExceptionGroup(
@@ -421,6 +457,8 @@ def run_scanner(
         raise
     if primary_error is not None:
         raise primary_error
+    if cleanup is None:
+        raise RuntimeError("RP1 scanner cleanup returned no verification evidence.")
 
     return ScannerResult(
         profile=SUPPORTED_SCANNER_PROFILE,
@@ -434,7 +472,7 @@ def run_scanner(
         elapsed_seconds=elapsed,
         payload_sha256=payload_hash,
         payload_source_sha256=source_hash,
-        cleanup_verified=cleanup_verified,
+        cleanup=cleanup,
         interrupted=interrupted,
     )
 
@@ -501,6 +539,18 @@ def _planned_asset_hash(manifest: dict[str, object], source: str) -> str | None:
             value = asset.get("sha256")
             return value if isinstance(value, str) else None
     return None
+
+
+def _parse_reset_register(output: str) -> int:
+    for token in output.split():
+        if token.startswith("reset="):
+            try:
+                return int(token.partition("=")[2], 0)
+            except ValueError as error:
+                raise RuntimeError(
+                    f"RP1 reset helper returned an invalid reset register: {token!r}."
+                ) from error
+    raise RuntimeError(f"RP1 reset helper did not report a reset register: {output!r}.")
 
 
 def _validate_runtime_options(frame_slot_offset: int, seconds: float) -> None:
