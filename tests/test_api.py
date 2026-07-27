@@ -2,10 +2,9 @@ from __future__ import annotations
 
 from importlib.metadata import version
 
-from PIL import Image
-import pytest
-
 import heart_rgb_matrix_driver as rgb_matrix
+import pytest
+from PIL import Image
 
 
 def test_public_python_api_uses_simulated_backend_without_hardware(
@@ -16,7 +15,7 @@ def test_public_python_api_uses_simulated_backend_without_hardware(
     assert rgb_matrix.bridge_version() == version("heart-rgb-matrix-driver")
 
     config = rgb_matrix.MatrixConfig(
-        wiring=rgb_matrix.WiringProfile.Regular,
+        wiring=rgb_matrix.WiringProfile.ThreePortActive,
         panel_rows=2,
         panel_cols=3,
         chain_length=1,

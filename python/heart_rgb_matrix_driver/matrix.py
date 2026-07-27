@@ -37,7 +37,7 @@ class MatrixStats:
     backend_name: str
 
     @classmethod
-    def from_native(cls, native_stats: NativeMatrixStats) -> "MatrixStats":
+    def from_native(cls, native_stats: NativeMatrixStats) -> MatrixStats:
         return cls(
             width=native_stats.width,
             height=native_stats.height,
@@ -68,9 +68,7 @@ class FrameCanvas:
 
 
 class MatrixDriver:
-    def __init__(
-        self, config: MatrixConfig, *, skip_duplicate_frames: bool = True
-    ) -> None:
+    def __init__(self, config: MatrixConfig, *, skip_duplicate_frames: bool = True) -> None:
         self._driver = NativeMatrixDriver(
             config.wiring,
             config.panel_rows,

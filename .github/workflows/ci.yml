@@ -14,6 +14,94 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  python:
+    name: Python
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@83679a892e2d95755f2dac6acb0bfd1e9ac5d548 # v6.1.0
+        with:
+          python-version: "3.11"
+
+      - name: Install locked environment
+        run: |
+          python -m pip install uv==0.7.17
+          uv sync --locked
+
+      - name: Check Python formatting and lint
+        run: |
+          uv run ruff format --check python tests tools/inspect_distribution.py
+          uv run ruff check python tests tools/inspect_distribution.py
+
+      - name: Check types and tests
+        run: |
+          uv run mypy
+          uv run pytest
+
+      - name: Check installed console help
+        run: |
+          uv run heart-rgb-hardware --help
+          uv run heart-rgb-scanner --help
+          uv run heart-rgb-stats --help
+          uv run heart-rgb-color-loop --help
+          uv run heart-rgb-hardware contract
+          uv run heart-rgb-hardware gpio-diagnostic --help
+          uv run heart-rgb-hardware qualify-totem3 --help
+
+  hardware-assets:
+    name: Hardware assets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@83679a892e2d95755f2dac6acb0bfd1e9ac5d548 # v6.1.0
+        with:
+          python-version: "3.11"
+
+      - name: Install focused build toolchains
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes gcc-arm-none-eabi linux-headers-generic
+          python -m pip install uv==0.7.17
+          uv sync --locked
+
+      - name: Build module, helpers, and all supported payloads
+        shell: bash
+        run: |
+          kernel_headers="$(find /usr/src -maxdepth 1 -type d -name 'linux-headers-*-generic' | sort | tail -n 1)"
+          test -n "${kernel_headers}"
+          staging="$(mktemp -d)"
+          KDIR="${kernel_headers}" .venv/bin/heart-rgb-hardware install \
+            --root "${staging}" \
+            --execute \
+            --build \
+            --service-manager none \
+            --scanner-executable "${PWD}/.venv/bin/heart-rgb-scanner"
+          .venv/bin/heart-rgb-scanner preflight \
+            --install-root "${staging}/usr/lib/heart-rgb-matrix-driver" \
+            --pwm-bits 6
+          .venv/bin/heart-rgb-scanner preflight \
+            --install-root "${staging}/usr/lib/heart-rgb-matrix-driver" \
+            --pwm-bits 8
+          .venv/bin/heart-rgb-scanner preflight \
+            --install-root "${staging}/usr/lib/heart-rgb-matrix-driver" \
+            --pwm-bits 11
+          .venv/bin/heart-rgb-hardware verify-install \
+            --install-root "${staging}/usr/lib/heart-rgb-matrix-driver"
+          .venv/bin/heart-rgb-hardware uninstall \
+            --root "${staging}" \
+            --execute
+          test -z "$(find "${staging}" -type f -print -quit)"
+
   rust:
     name: Rust
     runs-on: ubuntu-24.04
@@ -97,7 +185,15 @@ jobs:
       - name: Test installed wheel
         run: |
           python -m pip install pytest==9.1.1 dist/*.whl
-          python -m pytest tests/test_api.py
+          python -m pytest tests
+          python tools/inspect_distribution.py --wheel dist/*.whl
+          heart-rgb-hardware --help
+          heart-rgb-scanner --help
+          heart-rgb-stats --help
+          heart-rgb-color-loop --help
+          heart-rgb-hardware contract
+          heart-rgb-hardware gpio-diagnostic --help
+          heart-rgb-hardware qualify-totem3 --help
 
       - name: Install type checker
         if: matrix.artifact == 'manylinux2014-x86_64'
@@ -119,7 +215,7 @@ jobs:
         if: matrix.artifact == 'manylinux2014-x86_64'
         run: |
           python -m pip install pytest==9.1.1 dist/*.whl
-          python -m pytest tests/test_api.py
+          python -m pytest tests
 
       - name: Upload wheel
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
@@ -160,7 +256,15 @@ jobs:
       - name: Test installed source distribution
         run: |
           python -m pip install pytest==9.1.1 dist/*.tar.gz
-          python -m pytest tests/test_api.py
+          python -m pytest tests
+          python tools/inspect_distribution.py --sdist dist/*.tar.gz
+          heart-rgb-hardware --help
+          heart-rgb-scanner --help
+          heart-rgb-stats --help
+          heart-rgb-color-loop --help
+          heart-rgb-hardware contract
+          heart-rgb-hardware gpio-diagnostic --help
+          heart-rgb-hardware qualify-totem3 --help
 
       - name: Upload source distribution
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0

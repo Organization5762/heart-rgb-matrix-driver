@@ -11,6 +11,7 @@ pub(crate) struct WorkerState {
     stats: WorkerStats,
     frame_pool: FrameBufferPool,
     closed: bool,
+    failure: Option<String>,
 }
 
 impl WorkerState {
@@ -22,6 +23,7 @@ impl WorkerState {
             stats: WorkerStats::new(),
             frame_pool: FrameBufferPool::new(frame_len, frame_pool_size()),
             closed: false,
+            failure: None,
         }
     }
 
@@ -96,9 +98,39 @@ impl WorkerState {
         self.closed
     }
 
+    pub(crate) fn mark_failed(&mut self, message: String) {
+        self.failure = Some(message);
+        self.closed = true;
+    }
+
+    pub(crate) fn failure(&self) -> Option<&str> {
+        self.failure.as_deref()
+    }
+
     fn recycle_pending_frames(&mut self) {
         while let Some(pending_frame) = self.pending_frames.pop_front() {
             self.recycle_frame(pending_frame);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pending_queue_is_bounded_and_records_every_replacement() {
+        let mut state = WorkerState::new(3);
+        let submitted = 100_u64;
+        for _ in 0..submitted {
+            state.submit_frame(FrameBuffer::new(3));
+        }
+
+        let stats = state.stats_snapshot(1, 1, "test");
+        assert_eq!(
+            stats.dropped_frames,
+            submitted - runtime_tuning().matrix_max_pending_frames as u64
+        );
+        assert!(state.pending_frames.len() <= runtime_tuning().matrix_max_pending_frames);
     }
 }
