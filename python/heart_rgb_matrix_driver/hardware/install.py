@@ -265,13 +265,14 @@ def install_hardware(
         raise RuntimeError(
             f"Hardware install state already exists at {state_path}; uninstall it first."
         )
-    _validate_service_exclusivity(root, service_manager)
-    executable = _validate_scanner_executable(scanner_executable, require_exists=True)
     if root == Path("/"):
         if not build:
             raise ValueError("A live hardware install requires --build.")
         require_pi5_hardware()
         require_root()
+        _require_selected_service_manager(service_manager)
+    _validate_service_exclusivity(root, service_manager)
+    executable = _validate_scanner_executable(scanner_executable, require_exists=True)
 
     staging_parent = root / "var/tmp"
     staging_parent.mkdir(parents=True, exist_ok=True)
@@ -504,6 +505,22 @@ def _validate_service_exclusivity(root: Path, selected: ServiceManager) -> None:
             "Refusing hardware install because scanner service ownership is not exclusive: "
             + "; ".join(conflicts)
             + ". Stop and remove the conflicting scanner definition before retrying."
+        )
+
+
+def _require_selected_service_manager(
+    selected: ServiceManager,
+    *,
+    find_executable: Callable[[str], str | None] = shutil.which,
+) -> None:
+    executable = {
+        ServiceManager.NONE: None,
+        ServiceManager.SYSTEMD: "systemctl",
+        ServiceManager.SUPERVISOR: "supervisorctl",
+    }[selected]
+    if executable is not None and find_executable(executable) is None:
+        raise RuntimeError(
+            f"Selected service manager {selected.value!r} requires the {executable} executable."
         )
 
 
@@ -796,15 +813,18 @@ def _restore_prior_runtime_state(
 
 
 def _command_succeeds(command: tuple[str, ...]) -> bool:
-    return (
-        subprocess.run(
-            command,
-            check=False,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        ).returncode
-        == 0
-    )
+    try:
+        return (
+            subprocess.run(
+                command,
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            ).returncode
+            == 0
+        )
+    except FileNotFoundError:
+        return False
 
 
 def _sha256_bytes(data: bytes) -> str:

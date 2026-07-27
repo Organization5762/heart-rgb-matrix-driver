@@ -19,6 +19,8 @@ from heart_rgb_matrix_driver.hardware.install import (
     RuntimeState,
     ServiceManager,
     SimulatedHardwareController,
+    _command_succeeds,
+    _require_selected_service_manager,
     build_install_plan,
     install_hardware,
     uninstall_hardware,
@@ -388,6 +390,30 @@ def test_install_rejects_legacy_heart_supervisor_owner_before_mutation(
 
     assert not (tmp_path / INSTALL_PREFIX).exists()
     assert not (tmp_path / INSTALL_STATE_PATH).exists()
+
+
+def test_systemd_selection_does_not_require_opposite_supervisor_executable() -> None:
+    requested: list[str] = []
+
+    def find_executable(name: str) -> str | None:
+        requested.append(name)
+        return "/usr/bin/systemctl" if name == "systemctl" else None
+
+    _require_selected_service_manager(
+        ServiceManager.SYSTEMD,
+        find_executable=find_executable,
+    )
+
+    assert requested == ["systemctl"]
+    assert not _command_succeeds(("definitely-absent-supervisorctl", "status"))
+
+
+def test_supervisor_selection_requires_its_executable_before_mutation() -> None:
+    with pytest.raises(RuntimeError, match="requires the supervisorctl executable"):
+        _require_selected_service_manager(
+            ServiceManager.SUPERVISOR,
+            find_executable=lambda _name: None,
+        )
 
 
 def test_userspace_uapi_copy_matches_kernel_uapi(tmp_path: Path) -> None:
