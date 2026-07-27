@@ -1,0 +1,2 @@
+# SPDX-License-Identifier: Apache-2.0
+KERNEL=="rp1-hub75", GROUP="gpio", MODE="0660"

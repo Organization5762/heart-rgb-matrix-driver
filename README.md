@@ -26,7 +26,7 @@ from heart_rgb_matrix_driver import (
 )
 
 config = MatrixConfig(
-    wiring=WiringProfile.Regular,
+    wiring=WiringProfile.ThreePortActive,
     panel_rows=64,
     panel_cols=64,
     chain_length=1,
@@ -73,6 +73,29 @@ compatibility. The most common settings are:
 See [runtime tuning](src/runtime/tuning.rs) for the complete set and defaults.
 Tuning values are cached when first read and should be set before constructing
 a driver.
+
+The package also owns the focused external-scanner hardware closure needed by
+the production four-panel totem layout: kernel module/UAPI, the single audited
+regular P0/P1 chain2 scanner profile at PWM 6/8/11, SRAM helpers, safe scanner
+lifecycle, installed diagnostics, and exclusive systemd or Supervisor assets.
+Installation is a non-mutating plan unless `--execute` is supplied:
+
+```console
+heart-rgb-hardware install \
+  --scanner-executable /absolute/venv/bin/heart-rgb-scanner \
+  --service-manager systemd
+sudo heart-rgb-hardware install \
+  --scanner-executable /absolute/venv/bin/heart-rgb-scanner \
+  --service-manager systemd \
+  --execute --build
+```
+
+Requested hardware execution never falls back to simulation. The scanner
+requires an explicit `--execute`, Raspberry Pi 5 preflight, root access,
+`/dev/rp1-hub75`, `/dev/mem`, and `pinctrl`. `--simulate` is an explicit,
+hardware-free scanner/runtime qualification mode. See
+[RP1 hardware deployment](docs/RP1_HARDWARE_DEPLOYMENT.md) for ownership,
+rollback, diagnostics, and physical-device evidence.
 
 ## Platform and ABI support
 
@@ -156,6 +179,8 @@ inputs have not changed.
 - [`pio/`](pio/) contains RP1 PIO source programs.
 - [`tools/`](tools/) contains deterministic generators.
 - [`tests/`](tests/) contains Python API and typing smoke coverage.
+- [`python/heart_rgb_matrix_driver/hardware/assets/`](python/heart_rgb_matrix_driver/hardware/assets/)
+  contains the focused installed kernel/scanner/service closure.
 
 ## Provenance
 
@@ -173,7 +198,11 @@ after that commit.
 
 ## License
 
-Licensed under the [Apache License 2.0](LICENSE).
+The Python and Rust runtime is licensed under the
+[Apache License 2.0](LICENSE). Packaged Linux kernel, UAPI, scanner, helper,
+and deployment assets form a mixed-license aggregate described in
+[HARDWARE_ASSET_LICENSES.md](HARDWARE_ASSET_LICENSES.md); applicable full
+license and exception texts ship in `LICENSES/`.
 
 Release history and extraction provenance are recorded in
 [`CHANGELOG.md`](CHANGELOG.md).

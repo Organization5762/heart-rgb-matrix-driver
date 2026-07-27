@@ -72,22 +72,29 @@ impl MatrixDriverCore {
             driver_log(format!("new validation failed: {error}"));
             MatrixDriverError::validation(error)
         })?;
-        let width = config.width().map_err(|error| {
-            driver_log(format!("width validation failed: {error}"));
-            MatrixDriverError::validation(error)
-        })?;
-        let height = config.height().map_err(|error| {
-            driver_log(format!("height validation failed: {error}"));
-            MatrixDriverError::validation(error)
-        })?;
-        let frame_len = config.frame_len().map_err(|error| {
-            driver_log(format!("frame_len validation failed: {error}"));
-            MatrixDriverError::validation(error)
-        })?;
         let (backend, backend_name) = build_backend(&config).map_err(|error| {
             driver_log(format!("backend construction failed: {error}"));
             MatrixDriverError::runtime(error)
         })?;
+        Self::start(config, backend, backend_name)
+    }
+
+    #[cfg(test)]
+    fn new_with_backend(
+        config: MatrixConfigNative,
+        backend: Box<dyn MatrixBackend>,
+    ) -> Result<Self, MatrixDriverError> {
+        Self::start(config, backend, "test-backend".to_string())
+    }
+
+    fn start(
+        config: MatrixConfigNative,
+        backend: Box<dyn MatrixBackend>,
+        backend_name: String,
+    ) -> Result<Self, MatrixDriverError> {
+        let width = config.width().map_err(MatrixDriverError::validation)?;
+        let height = config.height().map_err(MatrixDriverError::validation)?;
+        let frame_len = config.frame_len().map_err(MatrixDriverError::validation)?;
         let refresh_interval = backend.refresh_interval();
         driver_log(format!(
             "backend selected name={backend_name} width={width} height={height} frame_len={frame_len} refresh_interval_ms={}",
@@ -165,6 +172,11 @@ impl MatrixDriverCore {
             driver_log("submit_rgba failed: runtime lock poisoned");
             MatrixDriverError::runtime("Matrix runtime lock poisoned.")
         })?;
+        if let Some(failure) = state.failure() {
+            return Err(MatrixDriverError::runtime(format!(
+                "Matrix worker failed: {failure}"
+            )));
+        }
         if state.is_closed() {
             driver_log("submit_rgba rejected: driver already closed");
             return Err(MatrixDriverError::runtime(MATRIX_DRIVER_CLOSED_ERROR));
@@ -192,6 +204,11 @@ impl MatrixDriverCore {
             driver_log("clear failed: runtime lock poisoned");
             MatrixDriverError::runtime("Matrix runtime lock poisoned.")
         })?;
+        if let Some(failure) = state.failure() {
+            return Err(MatrixDriverError::runtime(format!(
+                "Matrix worker failed: {failure}"
+            )));
+        }
         if state.is_closed() {
             driver_log("clear rejected: driver already closed");
             return Err(MatrixDriverError::runtime(MATRIX_DRIVER_CLOSED_ERROR));
@@ -208,6 +225,11 @@ impl MatrixDriverCore {
             driver_log("stats failed: runtime lock poisoned");
             MatrixDriverError::runtime("Matrix runtime lock poisoned.")
         })?;
+        if let Some(failure) = state.failure() {
+            return Err(MatrixDriverError::runtime(format!(
+                "Matrix worker failed: {failure}"
+            )));
+        }
         let snapshot = state.stats_snapshot(
             self.runtime.width,
             self.runtime.height,
@@ -231,13 +253,11 @@ impl MatrixDriverCore {
                 driver_log("shutdown failed: runtime lock poisoned");
                 MatrixDriverError::runtime("Matrix runtime lock poisoned.")
             })?;
-            if state.is_closed() {
-                driver_log("shutdown skipped: already closed");
-                return Ok(());
+            if !state.is_closed() {
+                state.mark_closed();
+                driver_log("runtime marked closed");
+                self.runtime.signal.notify_all();
             }
-            state.mark_closed();
-            driver_log("runtime marked closed");
-            self.runtime.signal.notify_all();
         }
 
         let mut worker = self.worker.lock().map_err(|_| {
@@ -327,6 +347,11 @@ fn run_matrix_worker(
         ));
         if let Err(error) = backend.render(&frame) {
             driver_log(format!("worker exiting: backend render failed: {error}"));
+            if let Ok(mut state) = runtime.state.lock() {
+                state.recycle_frame(frame);
+                state.mark_failed(error);
+                runtime.signal.notify_all();
+            }
             return;
         }
         driver_log("worker render completed");
@@ -361,5 +386,70 @@ fn run_matrix_worker(
             state.restore_active_frame(frame);
             driver_log("worker restored rendered frame as active");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    struct FailingBackend {
+        dropped: Arc<AtomicBool>,
+    }
+
+    impl MatrixBackend for FailingBackend {
+        fn refresh_interval(&self) -> Duration {
+            Duration::ZERO
+        }
+
+        fn render(&mut self, _frame: &super::super::frame::FrameBuffer) -> Result<(), String> {
+            Err("injected render failure".to_string())
+        }
+    }
+
+    impl Drop for FailingBackend {
+        fn drop(&mut self) {
+            self.dropped.store(true, Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn worker_failure_is_observable_and_close_releases_backend() {
+        let dropped = Arc::new(AtomicBool::new(false));
+        let config =
+            MatrixConfigNative::new(WiringProfile::AdafruitHatPwm, 2, 2, 1, 1, ColorOrder::Rgb)
+                .expect("valid config");
+        let driver = MatrixDriverCore::new_with_backend(
+            config,
+            Box::new(FailingBackend {
+                dropped: Arc::clone(&dropped),
+            }),
+        )
+        .expect("driver starts");
+
+        driver
+            .submit_rgba(&[0_u8; 16], 2, 2)
+            .expect("first submit reaches worker");
+        let deadline = Instant::now() + Duration::from_secs(1);
+        loop {
+            match driver.stats() {
+                Err(MatrixDriverError::Runtime(message)) => {
+                    assert!(message.contains("injected render failure"));
+                    break;
+                }
+                Err(other) => panic!("unexpected error: {other:?}"),
+                Ok(_) if Instant::now() < deadline => {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Ok(_) => panic!("worker failure was not observable"),
+            }
+        }
+        driver.close().expect("failed worker joins cleanly");
+        driver.close().expect("close is idempotent");
+        assert!(dropped.load(Ordering::SeqCst));
     }
 }

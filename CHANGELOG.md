@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Added the focused installed RP1 HUB75 hardware boundary: kernel module and
+  UAPI, the production scanner profile at PWM 6/8/11, SRAM helpers,
+  transactional deployment, safe lifecycle handling, diagnostics, and
+  physical-qualification evidence.
+- Added exact wheel/source-distribution asset and mixed-license verification,
+  plus simulated lifecycle, saturation, worker-failure, rollback, and resource
+  qualification.
 - Prepared the initial standalone `0.1.0` Rust crate and Python distribution
   without publishing either package.
 - Preserved the driver's history from

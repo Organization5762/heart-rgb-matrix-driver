@@ -2,8 +2,6 @@ from __future__ import annotations
 
 from typing import assert_type
 
-from PIL import Image
-
 from heart_rgb_matrix_driver import (
     ColorOrder,
     FrameCanvas,
@@ -13,12 +11,12 @@ from heart_rgb_matrix_driver import (
     WiringProfile,
     bridge_version,
 )
-
+from PIL import Image
 
 assert_type(bridge_version(), str)
 assert_type(
     MatrixConfig(
-        wiring=WiringProfile.Regular,
+        wiring=WiringProfile.ThreePortActive,
         panel_rows=64,
         panel_cols=64,
         chain_length=1,
@@ -29,9 +27,7 @@ assert_type(
 )
 
 
-def exercise_typed_api(
-    matrix: MatrixDriver, canvas: FrameCanvas, image: Image.Image
-) -> None:
+def exercise_typed_api(matrix: MatrixDriver, canvas: FrameCanvas, image: Image.Image) -> None:
     assert_type(matrix.width, int)
     assert_type(matrix.height, int)
     assert_type(matrix.stats(), MatrixStats)
